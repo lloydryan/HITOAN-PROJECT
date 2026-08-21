@@ -14,6 +14,7 @@ import {
 import { useAuth } from "../../hooks/useAuth";
 import { useToast } from "../../hooks/useToast";
 import { currency } from "../../utils/format";
+import { toDateSafe } from "../../utils/timestamp";
 import { useForm } from "react-hook-form";
 import { PaymentSchema, paymentSchema } from "../../schemas/paymentSchema";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -118,7 +119,7 @@ export default function CashierOrdersPage() {
   const dailySales = useMemo(() => {
     const totals = { cash: 0, gcash: 0, qr: 0 };
     for (const payment of payments) {
-      const created = payment.createdAt?.toDate();
+      const created = toDateSafe(payment.createdAt);
       if (!created || toDateKey(created) !== selectedDate) continue;
       const computedTotal = Number(payment.amountDue ?? (payment.amountPaid - payment.change));
       const amount = Number.isFinite(computedTotal) ? computedTotal : 0;
@@ -215,7 +216,7 @@ export default function CashierOrdersPage() {
     navigate("/cashier/orders/new", {
       state: {
         mode: "add-items",
-        order,
+        orderId: order.id,
       },
     });
   };
@@ -507,7 +508,7 @@ export default function CashierOrdersPage() {
         change: payment.change,
         transferLast4: payment.transferLast4,
         paidAt:
-          payment.createdAt?.toDate().toISOString() || new Date().toISOString(),
+          toDateSafe(payment.createdAt)?.toISOString() || new Date().toISOString(),
       });
       const receiptModal = document.getElementById("receiptModal");
       console.log("[ReceiptDebug] openReceiptForOrder:openModalAttempt", {

@@ -11,6 +11,7 @@ import {
 import { requireDb } from "../firebase";
 import { AppUser, DiscountType, Payment, PaymentMethod } from "../types";
 import { computeDiscountBreakdown } from "../utils/paymentDiscount";
+import { toMillis } from "../utils/timestamp";
 
 export async function processPayment(
   user: AppUser,
@@ -139,7 +140,7 @@ export async function getPaymentsForCashier(cashierId: string) {
   const q = query(collection(db, "payments"), where("cashierId", "==", cashierId));
   const snap = await getDocs(q);
   return (snap.docs.map((d) => ({ id: d.id, ...d.data() })) as Payment[]).sort(
-    (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
+    (a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)
   );
 }
 
@@ -164,5 +165,5 @@ export async function getPaymentByOrderId(orderId: string, cashierId?: string) {
     matches: list.length
   });
   if (list.length === 0) return null;
-  return list.sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0))[0];
+  return list.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt))[0];
 }

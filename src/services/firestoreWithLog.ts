@@ -9,6 +9,7 @@ import {
   writeBatch
 } from "firebase/firestore";
 import { requireDb } from "../firebase";
+import { serializeLogData } from "../utils/timestamp";
 import { ActivityLogInput } from "./logService";
 
 type Actor = Pick<ActivityLogInput, "actorUid" | "actorRole" | "actorName">;
@@ -33,6 +34,19 @@ interface DeleteWithLogInput {
   log: Omit<ActivityLogInput, "entityId" | "before" | "after"> & Actor;
 }
 
+async function writeActivityLog(
+  collectionName: string,
+  payload: Record<string, unknown>
+) {
+  const db = requireDb();
+  const logRef = doc(collection(db, collectionName));
+  try {
+    await setDoc(logRef, payload);
+  } catch (error) {
+    console.error("Failed to write activity log", error);
+  }
+}
+
 export async function createDocWithLog(input: CreateWithLogInput) {
   const db = requireDb();
   const targetRef = input.id
@@ -46,7 +60,7 @@ export async function createDocWithLog(input: CreateWithLogInput) {
     ...input.log,
     entityId: targetRef.id,
     before: null,
-    after: input.data,
+    after: serializeLogData(input.data),
     createdAt: serverTimestamp()
   });
 
@@ -61,12 +75,11 @@ export async function updateDocWithLog(input: UpdateWithLogInput) {
   const before = beforeSnap.exists() ? beforeSnap.data() : null;
   await updateDoc(targetRef, input.updates);
 
-  const logRef = doc(collection(db, "activityLogs"));
-  await setDoc(logRef, {
+  await writeActivityLog("activityLogs", {
     ...input.log,
     entityId: input.id,
-    before,
-    after: { ...(before ?? {}), ...input.updates },
+    before: serializeLogData(before),
+    after: serializeLogData({ ...(before ?? {}), ...input.updates }),
     createdAt: serverTimestamp()
   });
 }
@@ -78,11 +91,10 @@ export async function deleteDocWithLog(input: DeleteWithLogInput) {
   const before = beforeSnap.exists() ? beforeSnap.data() : null;
   await deleteDoc(targetRef);
 
-  const logRef = doc(collection(db, "activityLogs"));
-  await setDoc(logRef, {
+  await writeActivityLog("activityLogs", {
     ...input.log,
     entityId: input.id,
-    before,
+    before: serializeLogData(before),
     after: null,
     createdAt: serverTimestamp()
   });

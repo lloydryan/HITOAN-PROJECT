@@ -13,6 +13,7 @@ import { db } from "../firebase";
 import { AppUser, MenuItem, Order, OrderLine, OrderType, OrderStatus, UserRole } from "../types";
 import { createDocWithLog, updateDocWithLog } from "./firestoreWithLog";
 import { computeOrderTotals } from "../utils/orderPricing";
+import { toMillis } from "../utils/timestamp";
 
 export function makeOrderNumber() {
   const stamp = Date.now().toString().slice(-8);
@@ -107,7 +108,7 @@ export async function getOrdersForCrew(uid: string) {
   const q = query(collection(db, "orders"), where("createdBy", "==", uid));
   const snap = await getDocs(q);
   return (snap.docs.map((d) => ({ id: d.id, ...d.data() })) as Order[]).sort(
-    (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
+    (a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)
   );
 }
 
@@ -124,8 +125,8 @@ export async function getCancelledOrders() {
   const snap = await getDocs(q);
   return (snap.docs.map((d) => ({ id: d.id, ...d.data() })) as Order[]).sort(
     (a, b) =>
-      (b.updatedAt?.toMillis() ?? b.createdAt?.toMillis() ?? 0) -
-      (a.updatedAt?.toMillis() ?? a.createdAt?.toMillis() ?? 0),
+      (toMillis(b.updatedAt) || toMillis(b.createdAt)) -
+      (toMillis(a.updatedAt) || toMillis(a.createdAt)),
   );
 }
 
@@ -145,7 +146,7 @@ export function subscribeKitchenQueue(onData: (orders: Order[]) => void) {
   return onSnapshot(q, (snap) => {
     onData(
       (snap.docs.map((d) => ({ id: d.id, ...d.data() })) as Order[]).sort(
-        (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0)
+        (a, b) => toMillis(b.createdAt) - toMillis(a.createdAt)
       )
     );
   });
@@ -240,6 +241,18 @@ export async function editOrderByAdmin(
   });
 }
 
+function normalizeOrderLine(item: OrderLine): OrderLine {
+  const qty = Number(item.qty);
+  const normalizedQty = Number.isFinite(qty) ? qty : 0;
+  return {
+    menuItemId: item.menuItemId,
+    nameSnapshot: item.nameSnapshot,
+    priceSnapshot: item.priceSnapshot,
+    qty: normalizedQty,
+    subtotal: Number((item.priceSnapshot * normalizedQty).toFixed(2)),
+  };
+}
+
 export async function addNewItemsToOrderByCashier(
   cashier: AppUser,
   order: Order,
@@ -252,7 +265,9 @@ export async function addNewItemsToOrderByCashier(
     throw new Error("Only cashiers can add new items.");
   }
 
-  if (order.paymentStatus !== "unpaid") {
+  const current = (await getOrderById(order.id)) ?? order;
+
+  if (current.paymentStatus !== "unpaid") {
     throw new Error("Only unpaid orders can receive new items.");
   }
 
@@ -260,13 +275,15 @@ export async function addNewItemsToOrderByCashier(
 
   const incomingItems = lines
     .filter((line) => line.qty > 0)
-    .map((line) => ({
-      menuItemId: line.item.id,
-      nameSnapshot: line.item.name,
-      priceSnapshot: line.item.price,
-      qty: Number(line.qty),
-      subtotal: Number((line.item.price * Number(line.qty)).toFixed(2)),
-    }));
+    .map((line) =>
+      normalizeOrderLine({
+        menuItemId: line.item.id,
+        nameSnapshot: line.item.name,
+        priceSnapshot: line.item.price,
+        qty: Number(line.qty),
+        subtotal: 0,
+      }),
+    );
 
   if (incomingItems.length === 0) {
     throw new Error("Add at least one new item.");
@@ -279,11 +296,7 @@ export async function addNewItemsToOrderByCashier(
     seenIncomingIds.add(item.menuItemId);
   }
 
-  const nextItems = order.items.map((item) => ({
-    ...item,
-    qty: Number(item.qty),
-    subtotal: Number((item.priceSnapshot * Number(item.qty)).toFixed(2)),
-  }));
+  const nextItems = (current.items || []).map(normalizeOrderLine);
 
   for (const item of incomingItems) {
     const existingIndex = nextItems.findIndex(
@@ -292,18 +305,17 @@ export async function addNewItemsToOrderByCashier(
 
     if (existingIndex >= 0) {
       const nextQty = Number((nextItems[existingIndex].qty + item.qty).toFixed(2));
-      nextItems[existingIndex] = {
+      nextItems[existingIndex] = normalizeOrderLine({
         ...nextItems[existingIndex],
         qty: nextQty,
-        subtotal: Number((nextItems[existingIndex].priceSnapshot * nextQty).toFixed(2)),
-      };
+      });
       continue;
     }
 
     nextItems.push(item);
   }
 
-  const vatEnabled = options?.vatEnabled ?? false;
+  const vatEnabled = options?.vatEnabled ?? current.vatEnabled ?? false;
   const { subtotal, tax, total } = computeOrderTotals(
     nextItems.reduce((sum, item) => sum + item.subtotal, 0),
     vatEnabled,
@@ -311,12 +323,13 @@ export async function addNewItemsToOrderByCashier(
 
   return updateDocWithLog({
     collectionName: "orders",
-    id: order.id,
+    id: current.id,
     updates: {
       items: nextItems,
       subtotal,
       tax,
       total,
+      vatEnabled,
       updatedAt: serverTimestamp(),
       updatedBy: cashier.id,
     },
@@ -326,9 +339,9 @@ export async function addNewItemsToOrderByCashier(
       actorRole: cashier.role,
       actorName: cashier.displayName,
       entityType: "orders",
-      message: `Cashier added new items to order ${order.orderNumber}`,
+      message: `Cashier added new items to order ${current.orderNumber}`,
       metadata: {
-        orderNumber: order.orderNumber,
+        orderNumber: current.orderNumber,
         addedItemCount: incomingItems.length,
         addedMenuItemIds: incomingItems.map((item) => item.menuItemId),
         total,

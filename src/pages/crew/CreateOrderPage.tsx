@@ -4,6 +4,7 @@ import { getMenuItems } from "../../services/menuService";
 import {
   addNewItemsToOrderByCashier,
   createOrder,
+  getOrderById,
 } from "../../services/orderService";
 import { useAuth } from "../../hooks/useAuth";
 import { useToast } from "../../hooks/useToast";
@@ -27,15 +28,20 @@ export default function CreateOrderPage() {
   const { search: menuSearch } = usePosHeader();
   const isCashier = user?.role === "cashier";
   const routeState = location.state as
-    | { mode?: "add-items"; order?: Order }
+    | { mode?: "add-items"; orderId?: string; order?: Order }
     | undefined;
-  const addModeOrder = routeState?.mode === "add-items" ? routeState.order : null;
-  const isAddItemsMode = Boolean(isCashier && addModeOrder);
+  const addModeOrderId =
+    routeState?.mode === "add-items"
+      ? routeState.orderId || routeState.order?.id
+      : undefined;
+  const [addModeOrder, setAddModeOrder] = useState<Order | null>(null);
+  const isAddItemsMode = Boolean(isCashier && addModeOrderId);
   const [menu, setMenu] = useState<MenuItem[]>([]);
-  const [type, setType] = useState<"dine-in" | "takeout">(addModeOrder?.type || "dine-in");
-  const [tableNumber, setTableNumber] = useState(addModeOrder?.tableNumber || "");
+  const [type, setType] = useState<"dine-in" | "takeout">("dine-in");
+  const [tableNumber, setTableNumber] = useState("");
   const [qty, setQty] = useState<QtyMap>({});
   const [loading, setLoading] = useState(true);
+  const [loadingAddOrder, setLoadingAddOrder] = useState(Boolean(addModeOrderId));
   const [submitting, setSubmitting] = useState(false);
   const [crewIdInput, setCrewIdInput] = useState("");
   const [validatedCrew, setValidatedCrew] = useState<AppUser | null>(null);
@@ -50,18 +56,49 @@ export default function CreateOrderPage() {
   }, []);
 
   useEffect(() => {
-    if (!isCashier || routeState?.mode !== "add-items") return;
-    if (!addModeOrder) {
+    if (!isCashier || routeState?.mode !== "add-items") {
+      setLoadingAddOrder(false);
+      return;
+    }
+    if (!addModeOrderId) {
       showToast("Add items", "Open add-item flow from the cashier orders page.", "warning");
       navigate("/cashier/orders", { replace: true });
+      return;
     }
-  }, [addModeOrder, isCashier, navigate, routeState?.mode, showToast]);
 
-  useEffect(() => {
-    if (!addModeOrder) return;
-    setType(addModeOrder.type);
-    setTableNumber(addModeOrder.tableNumber || "");
-  }, [addModeOrder]);
+    let cancelled = false;
+    setLoadingAddOrder(true);
+    getOrderById(addModeOrderId)
+      .then((order) => {
+        if (cancelled) return;
+        if (!order) {
+          showToast("Add items", "Order not found.", "warning");
+          navigate("/cashier/orders", { replace: true });
+          return;
+        }
+        if (order.paymentStatus !== "unpaid") {
+          showToast("Add items", "Only unpaid orders can receive new items.", "warning");
+          navigate("/cashier/orders", { replace: true });
+          return;
+        }
+        setAddModeOrder(order);
+        setType(order.type);
+        setTableNumber(order.tableNumber || "");
+        setVatEnabled(Boolean(order.vatEnabled));
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        showToast("Error", (error as Error).message || "Unable to load order", "danger");
+        navigate("/cashier/orders", { replace: true });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAddOrder(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [addModeOrderId, isCashier, navigate, routeState?.mode, showToast]);
 
   useEffect(() => {
     if (isCashier && user) {
@@ -225,7 +262,11 @@ export default function CreateOrderPage() {
 
     setSubmitting(true);
     try {
-      if (isAddItemsMode && addModeOrder) {
+      if (isAddItemsMode) {
+        if (!addModeOrder) {
+          showToast("Add items", "Order is still loading. Please try again.", "warning");
+          return;
+        }
         await addNewItemsToOrderByCashier(user, addModeOrder, selectedLines, {
           vatEnabled,
         });
@@ -273,7 +314,7 @@ export default function CreateOrderPage() {
     }
   };
 
-  if (loading) return <div className="pos-loading"><div className="spinner-border text-danger" /></div>;
+  if (loading || loadingAddOrder) return <div className="pos-loading"><div className="spinner-border text-danger" /></div>;
 
   return (
     <>
