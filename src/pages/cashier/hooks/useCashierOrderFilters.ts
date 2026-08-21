@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Order } from "../../../types";
+import { toDateSafe } from "../../../utils/timestamp";
 
 type QuickFilter = "all" | "unpaid" | "paid" | "ready";
 
@@ -34,7 +35,7 @@ export function useCashierOrderFilters(orders: Order[]) {
   const dateVisible = useMemo(
     () =>
       visible.filter((o) => {
-        const created = o.createdAt?.toDate();
+        const created = toDateSafe(o.createdAt);
         if (!created) return false;
         return toDateKey(created) === selectedDate;
       }),

@@ -2,6 +2,7 @@ import { Order } from "../../../types";
 import PaymentBadge from "../../../components/common/PaymentBadge";
 import StatusBadge from "../../../components/common/StatusBadge";
 import { currency, dtShort } from "../../../utils/format";
+import { toDateSafe } from "../../../utils/timestamp";
 
 interface OrdersTableProps {
   orders: Order[];
@@ -88,7 +89,7 @@ export default function OrdersTable({
                 <PaymentBadge status={order.paymentStatus} />
               </td>
               <td data-label="Total" className="cash-orders-total">{currency(order.total)}</td>
-              <td data-label="Created" className="cash-orders-created">{dtShort(order.createdAt?.toDate())}</td>
+              <td data-label="Created" className="cash-orders-created">{dtShort(toDateSafe(order.createdAt))}</td>
               <td data-label="Actions" className="cash-orders-actions">
                 {order.paymentStatus === "unpaid" && (
                   <button

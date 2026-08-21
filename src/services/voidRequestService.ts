@@ -8,6 +8,7 @@ import {
 import { requireDb } from "../firebase";
 import { AppUser, Order, VoidRequest } from "../types";
 import { createDocWithLog, updateDocWithLog } from "./firestoreWithLog";
+import { toMillis } from "../utils/timestamp";
 
 export async function createVoidRequest(
   requester: AppUser,
@@ -64,7 +65,7 @@ export async function getPendingVoidRequests() {
   const q = query(collection(db, "voidRequests"), where("status", "==", "pending"));
   const snap = await getDocs(q);
   return (snap.docs.map((d) => ({ id: d.id, ...d.data() })) as VoidRequest[]).sort(
-    (a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0),
+    (a, b) => toMillis(b.createdAt) - toMillis(a.createdAt),
   );
 }
 
